@@ -1,0 +1,97 @@
+"""
+Convolución de imágenes con matrices
+------------------------------------
+Una imagen en escala de grises es una matriz: cada número es el brillo de un
+píxel (0 = negro, 255 = blanco). Un "kernel" (filtro) es una matriz pequeña,
+por ejemplo de 3x3. Para aplicarlo se hace lo siguiente en cada posición:
+
+    1. Se toma un parche de la imagen del mismo tamaño que el kernel.
+    2. Se multiplican parche y kernel número por número.
+    3. Se suman todos los productos. Ese número es un píxel de la salida.
+
+Con distintos kernels se logra desenfocar, afilar o detectar bordes. En las
+redes neuronales convolucionales (CNN) los números del kernel no se escriben
+a mano: la red los aprende. Aquí se muestran los kernels clásicos.
+
+Requisitos: numpy y matplotlib.
+"""
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import matplotlib.cbook as cbook
+
+# ---------------------------------------------------------------- kernels
+KERNELS = {
+    "Desenfoque": np.ones((3, 3)) / 9,
+    "Nitidez": np.array([[0, -1, 0],
+                         [-1, 5, -1],
+                         [0, -1, 0]]),
+    "Bordes verticales (Sobel)": np.array([[-1, 0, 1],
+                                           [-2, 0, 2],
+                                           [-1, 0, 1]]),
+    "Bordes horizontales (Sobel)": np.array([[-1, -2, -1],
+                                             [0, 0, 0],
+                                             [1, 2, 1]]),
+}
+
+def convolucion_matricial(imagen, kernel):
+    """ Producto de matrices (técnica 'im2col').
+    Cada parche se convierte en una fila de una matriz grande, y el kernel en un vector.
+    Así trabajan las tarjetas gráficas (GPU) para acelerar las CNN."""
+    kh, kw = kernel.shape
+    ventanas = sliding_window_view(imagen, (kh, kw))        # todos los parches
+    alto_s, ancho_s = ventanas.shape[:2]
+    parches = ventanas.reshape(alto_s * ancho_s, kh * kw)   # matriz de parches
+    salida = parches @ kernel.reshape(-1)                   # producto matriz · vector
+    return salida.reshape(alto_s, ancho_s)
+
+def cargar_imagen(ruta="imagen.png"):
+    """Lee tu imagen y la pasa a escala de grises (valores de 0 a 255)."""
+    original = plt.imread(ruta)
+    rgb = original.astype(float)
+    if original.dtype != np.uint8:      # los PNG vienen entre 0 y 1
+        rgb = rgb * 255
+    if rgb.ndim == 3:                   # si es a color, se pasa a gris
+        return 0.299 * rgb[:, :, 0] + 0.587 * rgb[:, :, 1] + 0.114 * rgb[:, :, 2]
+    return rgb                          # si ya es gris, se deja igual
+
+
+def main():
+    np.set_printoptions(linewidth=120)
+    
+    gris = cargar_imagen()
+    print("=== Imagen real ===")
+    print(f"Tamaño de la matriz: {gris.shape} (alto x ancho)")
+
+    # Comprobar que las dos formas de calcular dan lo mismo (en un recorte)
+    recorte = gris[:60, :60]
+    k = KERNELS["Nitidez"]
+   
+    resultados = {nombre: convolucion_matricial(gris, k) for nombre, k in KERNELS.items()}
+    gx = resultados["Bordes verticales (Sobel)"]
+    gy = resultados["Bordes horizontales (Sobel)"]
+    resultados["Bordes (magnitud)"] = np.sqrt(gx ** 2 + gy ** 2)
+    print(f"Tamaño tras aplicar un kernel 3x3: {gx.shape}")
+
+    fig, ejes = plt.subplots(2, 3, figsize=(11, 9))
+    paneles = [("Original", gris),
+               ("Desenfoque", resultados["Desenfoque"]),
+               ("Nitidez", resultados["Nitidez"]),
+               ("Bordes verticales (Sobel)", np.abs(gx)),
+               ("Bordes horizontales (Sobel)", np.abs(gy)),
+               ("Bordes (magnitud)", resultados["Bordes (magnitud)"])]
+    for eje, (titulo, m) in zip(ejes.ravel(), paneles):
+        if "Bordes" in titulo:
+            m = np.clip(m / np.percentile(m, 99), 0, 1) * 255
+        eje.imshow(np.clip(m, 0, 255), cmap="gray", vmin=0, vmax=255)
+        eje.set_title(titulo, fontsize=11)
+        eje.axis("off")
+    fig.tight_layout()
+    fig.savefig("resultados.png", dpi=130)
+    print("Gráfica guardada en resultados.png")
+
+
+if __name__ == "__main__":
+    main()
